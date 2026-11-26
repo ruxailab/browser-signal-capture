@@ -1,0 +1,16 @@
+{
+  "name": "openbrowser-poc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file=.env server.js",
+    "dev": "node --env-file=.env --watch server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "playwright": "1.52.0",
+    "werift": "^0.22.1",
+    "ws": "^8.18.1"
+  }
+}
