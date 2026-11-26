@@ -1,43 +1,70 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { chromium } from "playwright";
 import { VIEWPORT } from "./config.js";
 import { safeSend } from "./utils.js";
 
-export async function createBrowserSession(display) {
+export async function createBrowserSession(display, startUrl = "about:blank") {
   const executablePath = process.env.CHROME_PATH || undefined;
   const browserEnv = { ...process.env, DISPLAY: display };
   // Força X11 para capturar via Xvfb/x11grab; evita que o Chrome abra no Wayland do host.
   delete browserEnv.WAYLAND_DISPLAY;
   delete browserEnv.XDG_SESSION_TYPE;
 
-  const browser = await chromium.launch({
+  // Perfil temporário: launchPersistentContext abre UMA janela (modo --app),
+  // sem abas/barra de endereço — evita "navegador dentro de navegador".
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ob-chrome-"));
+
+  const context = await chromium.launchPersistentContext(userDataDir, {
     headless: false,
     ...(executablePath ? { executablePath } : {}),
+    ignoreDefaultArgs: ["--enable-automation"],
     args: [
       "--no-sandbox",
       "--disable-dev-shm-usage",
       `--window-size=${VIEWPORT.width},${VIEWPORT.height}`,
+      "--window-position=0,0",
+      // Modo app + kiosk: sem abas, sem omnibox, sem chrome do Chromium.
+      `--app=${startUrl}`,
       "--kiosk",
       "--disable-infobars",
       "--no-first-run",
       "--no-default-browser-check",
       "--ozone-platform=x11",
+      "--disable-background-networking",
+      "--disable-sync",
+      "--disable-features=Translate,TranslateUI,AutomationControlled",
+      "--disable-extensions",
+      "--metrics-recording-only",
     ],
-    env: browserEnv,
-  });
-  const context = await browser.newContext({
     viewport: VIEWPORT,
     locale: "pt-BR",
+    env: browserEnv,
   });
-  return { browser, context };
+
+  // Usa a janela --app; fecha páginas extras que o Playwright possa abrir com UI.
+  const pages = context.pages();
+  const page = pages[0] || (await context.newPage());
+  for (const extra of pages.slice(1)) {
+    try {
+      await extra.close();
+    } catch {}
+  }
+  return { context, page, userDataDir };
 }
 
 export async function attachPageInstrumentation(ws, context, page, state) {
   await context.exposeFunction("__reportSignal", (signal) => {
-    if (!state.closed) console.log('[browser] page signal', signal);
+    if (!state.closed) console.log("[browser] page signal", signal);
   });
 
   await context.addInitScript(() => {
-    const send = (payload) => { try { window.__reportSignal(payload); } catch {} };
+    const send = (payload) => {
+      try {
+        window.__reportSignal(payload);
+      } catch {}
+    };
     const summarize = (el) => {
       if (!el || !el.tagName) return null;
       return {
@@ -45,23 +72,43 @@ export async function attachPageInstrumentation(ws, context, page, state) {
         id: el.id || undefined,
         name: el.getAttribute?.("name") || undefined,
         type: el.getAttribute?.("type") || undefined,
-        text: (el.innerText || el.value || "").replace(/\s+/g, " ").trim().slice(0, 80) || undefined,
+        text:
+          (el.innerText || el.value || "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 80) || undefined,
       };
     };
     let lastMove = 0;
-    window.addEventListener("mousemove", (e) => {
-      const now = performance.now();
-      if (now - lastMove < 100) return;
-      lastMove = now;
-      send({ kind: "mousemove", x: e.clientX, y: e.clientY });
-    }, { passive: true });
-    window.addEventListener("input", (e) => {
-      const t = e.target;
-      send({ kind: "input", target: summarize(t), valueLength: typeof t?.value === "string" ? t.value.length : undefined });
-    }, true);
-    document.addEventListener("submit", (e) => {
-      send({ kind: "submit", target: summarize(e.target) });
-    }, true);
+    window.addEventListener(
+      "mousemove",
+      (e) => {
+        const now = performance.now();
+        if (now - lastMove < 100) return;
+        lastMove = now;
+        send({ kind: "mousemove", x: e.clientX, y: e.clientY });
+      },
+      { passive: true },
+    );
+    window.addEventListener(
+      "input",
+      (e) => {
+        const t = e.target;
+        send({
+          kind: "input",
+          target: summarize(t),
+          valueLength: typeof t?.value === "string" ? t.value.length : undefined,
+        });
+      },
+      true,
+    );
+    document.addEventListener(
+      "submit",
+      (e) => {
+        send({ kind: "submit", target: summarize(e.target) });
+      },
+      true,
+    );
   });
 
   page.on("framenavigated", (frame) => {

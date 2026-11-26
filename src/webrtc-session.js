@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { VIDEO_CODEC, VIEWPORT } from "./config.js";
 import { safeSend } from "./utils.js";
 import { getDisplay } from "./display.js";
@@ -29,7 +30,16 @@ export async function startWebrtcSession(ws, targetUrl) {
     return;
   }
 
-  const state = { closed: false, browser: null, context: null, page: null, ffmpeg: null, pc: null, udp: null, xvfb: null };
+  const state = {
+    closed: false,
+    context: null,
+    page: null,
+    userDataDir: null,
+    ffmpeg: null,
+    pc: null,
+    udp: null,
+    xvfb: null,
+  };
   const cleanup = async () => {
     if (state.closed) return;
     state.closed = true;
@@ -38,8 +48,10 @@ export async function startWebrtcSession(ws, targetUrl) {
     try { state.pc?.close(); } catch {}
     try { state.ffmpeg?.kill("SIGKILL"); } catch {}
     try { await state.context?.close(); } catch {}
-    try { await state.browser?.close(); } catch {}
     try { state.xvfb?.kill("SIGKILL"); } catch {}
+    if (state.userDataDir) {
+      try { fs.rmSync(state.userDataDir, { recursive: true, force: true }); } catch {}
+    }
   };
   ws.on("close", () => { cleanup().catch(console.error); });
 
@@ -57,11 +69,13 @@ export async function startWebrtcSession(ws, targetUrl) {
   }
   state.xvfb = displayInfo.xvfb;
 
-  const { browser, context } = await createBrowserSession(displayInfo.display);
-  state.browser = browser;
+  const { context, page, userDataDir } = await createBrowserSession(
+    displayInfo.display,
+    targetUrl,
+  );
   state.context = context;
-  const page = await context.newPage();
   state.page = page;
+  state.userDataDir = userDataDir;
   await attachPageInstrumentation(ws, context, page, state);
 
   const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
@@ -138,6 +152,7 @@ export async function startWebrtcSession(ws, targetUrl) {
   });
 
   safeSend(ws, { type: "status", message: `Navegando para ${targetUrl}...` });
+  // Garante a URL alvo na janela --app (sem abas/omnibox).
   await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
   safeSend(ws, { type: "meta", viewport: VIEWPORT, url: page.url() });
   safeSend(ws, { type: "status", message: `Sessão pronta (WebRTC, ${VIDEO_CODEC}). Aguardando negociação...` });
