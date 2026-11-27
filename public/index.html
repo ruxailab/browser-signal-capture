@@ -45,7 +45,18 @@
     let remoteViewport = { width: 1280, height: 720 };
     let ws;
     let pc;
+    let remoteStream = null;
     let hideStatusTimer;
+    let statsTimer;
+    let lastFramesDropped = 0;
+    let audioUnlocked = false;
+
+    function unlockAudio() {
+      if (audioUnlocked) return;
+      audioUnlocked = true;
+      video.muted = false;
+      video.play().catch(() => {});
+    }
 
     function setStatus(text, type) {
       statusEl.textContent = text;
@@ -88,12 +99,69 @@
       return { x, y };
     }
 
-    async function handleWebrtcReady() {
+    function applyLowLatencyPlayout() {
+      if (!pc) return;
+      for (const receiver of pc.getReceivers()) {
+        if (receiver.track && receiver.track.kind === 'video') {
+          try { receiver.playoutDelayHint = 0; } catch {}
+          try { if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0; } catch {}
+        }
+      }
+    }
+
+    async function reportStats() {
+      if (!pc) return;
+      try {
+        const report = await pc.getStats();
+        let packetsLost = 0;
+        let rtt = null;
+        let framesDropped = 0;
+        report.forEach((stat) => {
+          if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
+            if (typeof stat.packetsLost === 'number') packetsLost += stat.packetsLost;
+            if (typeof stat.framesDropped === 'number') framesDropped += stat.framesDropped;
+          }
+          if (stat.type === 'candidate-pair' && stat.state === 'succeeded' && typeof stat.currentRoundTripTime === 'number') {
+            rtt = Math.round(stat.currentRoundTripTime * 1000);
+          }
+        });
+        const droppedDelta = framesDropped - lastFramesDropped;
+        lastFramesDropped = framesDropped;
+        send({
+          type: 'webrtc-stats',
+          packetsLost,
+          rtt,
+          framesDropped,
+        });
+        if (droppedDelta >= 5) send({ type: 'webrtc-request-keyframe' });
+      } catch {}
+    }
+
+    function startStatsLoop() {
+      clearInterval(statsTimer);
+      statsTimer = setInterval(reportStats, 2000);
+    }
+
+    async function handleWebrtcReady(msg) {
       if (pc) { try { pc.close(); } catch {} }
+      clearInterval(statsTimer);
+      lastFramesDropped = 0;
+      remoteStream = null;
+      audioUnlocked = false;
+      video.muted = true;
       pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
       pc.ontrack = (ev) => {
-        video.srcObject = ev.streams[0] || new MediaStream([ev.track]);
+        if (!remoteStream) {
+          remoteStream = ev.streams[0] ? new MediaStream(ev.streams[0].getTracks()) : new MediaStream();
+          video.srcObject = remoteStream;
+        }
+        if (!remoteStream.getTracks().includes(ev.track)) remoteStream.addTrack(ev.track);
+        applyLowLatencyPlayout();
         video.play().catch(() => {});
+        if (ev.track.kind === 'audio' && audioUnlocked) {
+          video.muted = false;
+        }
+        startStatsLoop();
       };
       pc.onicecandidate = (ev) => {
         if (ev.candidate) send({ type: 'webrtc-candidate', candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate });
@@ -101,9 +169,11 @@
       pc.onconnectionstatechange = () => {
         if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
           setStatus('WebRTC: ' + pc.connectionState, 'error');
+          clearInterval(statsTimer);
         }
       };
       pc.addTransceiver('video', { direction: 'recvonly' });
+      if (msg?.audio !== false) pc.addTransceiver('audio', { direction: 'recvonly' });
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       send({ type: 'webrtc-offer', sdp: pc.localDescription });
@@ -112,7 +182,10 @@
     function connect() {
       ws = new WebSocket(wsUrl);
       ws.onopen = () => setStatus('Conectado. Inicializando sessão...', 'ok');
-      ws.onclose = () => setStatus('Sessão encerrada. Recarregue para criar outra.', 'error');
+      ws.onclose = () => {
+        clearInterval(statsTimer);
+        setStatus('Sessão encerrada. Recarregue para criar outra.', 'error');
+      };
       ws.onerror = () => setStatus('Erro no WebSocket.', 'error');
       ws.onmessage = async (ev) => {
         let msg;
@@ -122,8 +195,11 @@
         if (msg.type === 'status') setStatus(msg.message, 'ok');
         if (msg.type === 'error') setStatus(msg.message, 'error');
         if (msg.type === 'meta' && msg.viewport) remoteViewport = msg.viewport;
-        if (msg.type === 'webrtc-ready') await handleWebrtcReady();
-        if (msg.type === 'webrtc-answer' && pc) await pc.setRemoteDescription(msg.sdp);
+        if (msg.type === 'webrtc-ready') await handleWebrtcReady(msg);
+        if (msg.type === 'webrtc-answer' && pc) {
+          await pc.setRemoteDescription(msg.sdp);
+          applyLowLatencyPlayout();
+        }
         if (msg.type === 'webrtc-candidate' && msg.candidate && pc) {
           try { await pc.addIceCandidate(msg.candidate); } catch {}
         }
@@ -133,13 +209,15 @@
     let lastMove = 0;
     viewport.addEventListener('mousemove', (e) => {
       const now = performance.now();
-      if (now - lastMove < 40) return;
+      // ~60 Hz; server coalesces so Playwright is not flooded.
+      if (now - lastMove < 16) return;
       lastMove = now;
       const p = mapCoords(e.clientX, e.clientY);
       if (p) send({ type: 'input', device: 'mouse', action: 'move', ...p });
     });
     viewport.addEventListener('mousedown', (e) => {
       e.preventDefault(); viewport.focus();
+      unlockAudio();
       const p = mapCoords(e.clientX, e.clientY);
       if (p) send({ type: 'input', device: 'mouse', action: 'down', ...p, button: ['left', 'middle', 'right'][e.button] || 'left' });
     });
@@ -154,6 +232,7 @@
     }, { passive: false });
     viewport.addEventListener('contextmenu', (e) => e.preventDefault());
     viewport.addEventListener('keydown', (e) => {
+      unlockAudio();
       const ignore = ['Shift', 'Control', 'Alt', 'Meta'];
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();

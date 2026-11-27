@@ -5,12 +5,16 @@ import { chromium } from "playwright";
 import { VIEWPORT } from "./config.js";
 import { safeSend } from "./utils.js";
 
-export async function createBrowserSession(display, startUrl = "about:blank") {
+export async function createBrowserSession(display, startUrl = "about:blank", options = {}) {
   const executablePath = process.env.CHROME_PATH || undefined;
   const browserEnv = { ...process.env, DISPLAY: display };
   // Força X11 para capturar via Xvfb/x11grab; evita que o Chrome abra no Wayland do host.
   delete browserEnv.WAYLAND_DISPLAY;
   delete browserEnv.XDG_SESSION_TYPE;
+  // Route Chrome audio to a virtual sink so it does not play on host speakers.
+  if (options.pulseSink) {
+    browserEnv.PULSE_SINK = options.pulseSink;
+  }
 
   // Perfil temporário: launchPersistentContext abre UMA janela (modo --app),
   // sem abas/barra de endereço — evita "navegador dentro de navegador".
@@ -37,6 +41,8 @@ export async function createBrowserSession(display, startUrl = "about:blank") {
       "--disable-features=Translate,TranslateUI,AutomationControlled",
       "--disable-extensions",
       "--metrics-recording-only",
+      // If no virtual sink is available, keep host silent (no remote audio either).
+      ...(options.pulseSink ? [] : ["--mute-audio"]),
     ],
     viewport: VIEWPORT,
     locale: "pt-BR",

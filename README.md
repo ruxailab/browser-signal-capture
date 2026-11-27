@@ -12,25 +12,25 @@ PoC de **browser remoto via WebRTC**: o servidor sobe um Chromium controlado pel
 ## Variáveis de ambiente
 
 ```bash
-VIDEO_CODEC=h264       # h264 | vp8 | av1
+VIDEO_CODEC=h264       # h264 | vp8 | av1 (preferir h264 para baixa latência)
 CHROME_PATH=...        # opcional: Chrome/Chromium do sistema
 PORT=3000
 
 VIEWPORT_WIDTH=1280
 VIEWPORT_HEIGHT=720
-STREAM_FPS=20
+STREAM_FPS=30
 
-VIDEO_GOP=30
-VIDEO_BITRATE=2M
-VIDEO_MAXRATE=2M
-VIDEO_BUFSIZE=4M
-VIDEO_PRESET=veryfast
+VIDEO_GOP=15
+VIDEO_BITRATE=3M
+VIDEO_MAXRATE=3M
+VIDEO_BUFSIZE=1M
+VIDEO_PRESET=ultrafast
 VIDEO_TUNE=zerolatency
 VIDEO_PROFILE=baseline
 # VIDEO_CRF=23
 ```
 
-Veja também [.env.example](.env.example).
+Defaults acima priorizam latência (FPS 30, GOP curto, `bufsize` pequeno, `ultrafast` + `zerolatency`). Veja também [.env.example](.env.example).
 
 ## Rodar com Docker
 
@@ -54,4 +54,4 @@ CHROME_PATH=/usr/bin/google-chrome-stable npm start
 - **PoC**: sem autenticação, sem fila/escala multiusuário, sem hardening de produção.
 - **WebRTC best-effort**: a negociação usa `werift` + RTP gerado por `ffmpeg`; pode exigir ajustes conforme rede/codec/browser.
 - **Input**: teclado/IME/clipboard/drag-drop não estão totalmente cobertos.
-- **Latência/qualidade**: depende de CPU, rede, codec, bitrate e resolução. Use `webrtc` + GOP baixo + preset `ultrafast` para menor latência.
+- **Latência/qualidade**: depende de CPU, rede, codec, bitrate e resolução. O pipeline já usa flags `nobuffer`/`low_delay`, GOP curto, coalescing de mouse e `playoutDelayHint=0` no cliente. Em perda de pacotes, o servidor tenta pedir keyframe (PLI / stats).
