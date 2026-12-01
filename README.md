@@ -28,6 +28,8 @@ VIDEO_PRESET=ultrafast
 VIDEO_TUNE=zerolatency
 VIDEO_PROFILE=baseline
 # VIDEO_CRF=23
+
+MOUSE_LOG_PATH=logs/mouse-events.ndjson  # arquivo NDJSON com cliques/movimentos
 ```
 
 Defaults acima priorizam latência (FPS 30, GOP curto, `bufsize` pequeno, `ultrafast` + `zerolatency`). Veja também [.env.example](.env.example).

@@ -4,7 +4,7 @@ import { isAllowedUrl } from "./utils.js";
  * Coalesces mousemove so Playwright never queues up stale positions.
  * Clicks/wheel/keyboard still run immediately (flushing any pending move first).
  */
-export function createInputHandler(page) {
+export function createInputHandler(page, mouseLogger = null) {
   let pendingMove = null;
   let moveFlushScheduled = false;
   let moveInFlight = false;
@@ -59,6 +59,19 @@ export function createInputHandler(page) {
         const x = Number(msg.x);
         const y = Number(msg.y);
         if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        if (action === "move" || action === "down" || action === "up" || action === "wheel") {
+          mouseLogger?.log({
+            source: "input",
+            device: "mouse",
+            action,
+            x,
+            y,
+            ...(msg.button ? { button: msg.button } : {}),
+            ...(action === "wheel"
+              ? { deltaX: Number(msg.deltaX || 0), deltaY: Number(msg.deltaY || 0) }
+              : {}),
+          });
+        }
         if (action === "move") {
           scheduleMove(x, y);
           return;

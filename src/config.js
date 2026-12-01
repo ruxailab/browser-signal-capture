@@ -4,6 +4,12 @@ export const VIEWPORT = {
   width: Number(process.env.VIEWPORT_WIDTH || 1280),
   height: Number(process.env.VIEWPORT_HEIGHT || 720),
 };
+export const MOUSE_LOG_PATH = process.env.MOUSE_LOG_PATH || "logs/mouse-events.ndjson";
+export const MOUSE_LOG_MAX_BYTES = Number(
+  process.env.MOUSE_LOG_MAX_BYTES || 20 * 1024 * 1024,
+);
+export const MAX_SESSIONS = Number(process.env.MAX_SESSIONS || 4);
+export const INGEST_URL = (process.env.INGEST_URL || "").trim();
 
 const VALID_CODECS = new Set(["h264", "vp8", "av1"]);
 

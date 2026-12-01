@@ -36,7 +36,13 @@
     const params = new URLSearchParams(location.search);
     const initialUrl = params.get('url') || 'https://example.com';
     const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const wsUrl = `${wsProto}://${location.host}/ws?url=${encodeURIComponent(initialUrl)}`;
+    const wsParams = new URLSearchParams();
+    wsParams.set('url', initialUrl);
+    for (const key of ['token', 'captureSessionId', 'studyId', 'taskIndex']) {
+      const value = params.get(key);
+      if (value) wsParams.set(key, value);
+    }
+    const wsUrl = `${wsProto}://${location.host}/ws?${wsParams.toString()}`;
 
     const video = document.getElementById('video');
     const viewport = document.getElementById('viewport');

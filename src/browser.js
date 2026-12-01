@@ -62,7 +62,17 @@ export async function createBrowserSession(display, startUrl = "about:blank", op
 
 export async function attachPageInstrumentation(ws, context, page, state) {
   await context.exposeFunction("__reportSignal", (signal) => {
-    if (!state.closed) console.log("[browser] page signal", signal);
+    if (state.closed) return;
+    if (
+      signal?.kind === "mousemove" ||
+      signal?.kind === "click" ||
+      signal?.kind === "input" ||
+      signal?.kind === "submit"
+    ) {
+      state.mouseLogger?.log({ source: "browser", ...signal });
+      return;
+    }
+    console.log("[browser] page signal", signal);
   });
 
   await context.addInitScript(() => {
@@ -95,6 +105,19 @@ export async function attachPageInstrumentation(ws, context, page, state) {
         send({ kind: "mousemove", x: e.clientX, y: e.clientY });
       },
       { passive: true },
+    );
+    window.addEventListener(
+      "click",
+      (e) => {
+        send({
+          kind: "click",
+          x: e.clientX,
+          y: e.clientY,
+          button: ["left", "middle", "right"][e.button] || "left",
+          target: summarize(e.target),
+        });
+      },
+      true,
     );
     window.addEventListener(
       "input",

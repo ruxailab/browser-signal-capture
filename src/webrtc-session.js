@@ -1,11 +1,14 @@
 import fs from "node:fs";
-import { VIDEO_CODEC, VIEWPORT } from "./config.js";
+import path from "node:path";
+import { VIDEO_CODEC, VIEWPORT, INGEST_URL, MOUSE_LOG_PATH } from "./config.js";
 import { safeSend } from "./utils.js";
 import { getDisplay } from "./display.js";
 import { createVirtualAudio } from "./audio.js";
 import { createBrowserSession, attachPageInstrumentation } from "./browser.js";
 import { createInputHandler } from "./input.js";
 import { spawnFfmpeg, requestKeyframe } from "./ffmpeg.js";
+import { createMouseLogger } from "./mouse-log.js";
+import { postBrowserSignals } from "./ingest.js";
 
 function detectNegotiatedVideo(sdp) {
   const match = /a=rtpmap:(\d+)\s+(H264|VP8|VP9|AV1)\//i.exec(sdp || "");
@@ -38,7 +41,17 @@ function buildVideoCodecs(werift) {
   return [primary, ...fallbacks];
 }
 
-export async function startWebrtcSession(ws, targetUrl) {
+/**
+ * @param {import('ws').WebSocket} ws
+ * @param {string} targetUrl
+ * @param {object} [sessionOptions]
+ * @param {string} [sessionOptions.token]
+ * @param {string} [sessionOptions.captureSessionId]
+ * @param {string} [sessionOptions.studyId]
+ * @param {number|null} [sessionOptions.taskIndex]
+ * @param {string} [sessionOptions.ingestUrl]
+ */
+export async function startWebrtcSession(ws, targetUrl, sessionOptions = {}) {
   let RTCPeerConnection, RTCSessionDescription, MediaStreamTrack, RtpPacket, werift;
   try {
     werift = await import("werift");
@@ -51,6 +64,21 @@ export async function startWebrtcSession(ws, targetUrl) {
     ws.close();
     return;
   }
+
+  const captureSessionId = sessionOptions.captureSessionId || "";
+  const token = sessionOptions.token || "";
+  const studyId = sessionOptions.studyId || "";
+  const taskIndex = Number.isInteger(sessionOptions.taskIndex)
+    ? sessionOptions.taskIndex
+    : null;
+  const ingestUrl = sessionOptions.ingestUrl || INGEST_URL;
+  const sessionStartedAt = Date.now();
+  const logFilePath = captureSessionId
+    ? path.join(
+        path.dirname(MOUSE_LOG_PATH),
+        `mouse-events-${captureSessionId}.ndjson`,
+      )
+    : MOUSE_LOG_PATH;
 
   const state = {
     closed: false,
@@ -66,7 +94,18 @@ export async function startWebrtcSession(ws, targetUrl) {
     statsInterval: null,
     lastPacketsLost: 0,
     lastKeyframeAt: 0,
+    mouseLogger: createMouseLogger({ filePath: logFilePath }),
   };
+
+  state.mouseLogger.log({
+    source: "meta",
+    captureSessionId: captureSessionId || undefined,
+    sessionStartedAt,
+    viewport: { w: VIEWPORT.width, h: VIEWPORT.height },
+    studyId: studyId || undefined,
+    taskIndex: taskIndex == null ? undefined : taskIndex,
+  });
+
   const cleanup = async () => {
     if (state.closed) return;
     state.closed = true;
@@ -78,6 +117,43 @@ export async function startWebrtcSession(ws, targetUrl) {
     try { await state.context?.close(); } catch {}
     try { await state.audio?.destroy(); } catch {}
     try { state.xvfb?.kill("SIGKILL"); } catch {}
+
+    const ndjson = state.mouseLogger?.getNdjson?.() || "";
+    const eventCount = state.mouseLogger?.getEventCount?.() || 0;
+    try { state.mouseLogger?.close(); } catch {}
+
+    if (token && ingestUrl) {
+      const uploaded = await postBrowserSignals({
+        ingestUrl,
+        token,
+        captureSessionId,
+        studyId,
+        ndjson,
+        outcome: "completed",
+        eventCount,
+      });
+      if (!uploaded.ok) {
+        console.error("[ingest] upload failed", uploaded.error);
+        const failed = await postBrowserSignals({
+          ingestUrl,
+          token,
+          captureSessionId,
+          studyId,
+          outcome: "failed",
+          eventCount,
+          reason: "uploadError",
+          retries: 2,
+        });
+        if (!failed.ok) {
+          console.error("[ingest] failed outcome report also failed", failed.error);
+        }
+      } else {
+        try {
+          fs.unlinkSync(logFilePath);
+        } catch {}
+      }
+    }
+
     if (state.userDataDir) {
       try { fs.rmSync(state.userDataDir, { recursive: true, force: true }); } catch {}
     }
@@ -125,7 +201,7 @@ export async function startWebrtcSession(ws, targetUrl) {
   state.page = page;
   state.userDataDir = userDataDir;
   await attachPageInstrumentation(ws, context, page, state);
-  const handleInputMessage = createInputHandler(page);
+  const handleInputMessage = createInputHandler(page, state.mouseLogger);
 
   const hasAudio = Boolean(state.audio);
   const pc = new RTCPeerConnection({
