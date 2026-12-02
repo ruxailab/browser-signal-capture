@@ -1,0 +1,8 @@
+{
+  email __ACME_EMAIL__
+}
+
+__SERVICE_DOMAIN__ {
+  encode gzip
+  reverse_proxy 127.0.0.1:__PORT__
+}

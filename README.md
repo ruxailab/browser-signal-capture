@@ -37,10 +37,11 @@ Defaults acima priorizam latência (FPS 30, GOP curto, `bufsize` pequeno, `ultra
 ## Rodar com Docker
 
 ```bash
+cp .env.example .env   # se ainda não tiver .env
 docker compose up --build
 ```
 
-Abra: `http://localhost:3000/?url=https://example.com`
+Abra: `http://localhost:4040/?url=https://example.com`
 
 ## Rodar localmente
 
@@ -50,6 +51,78 @@ Pré-requisitos: Node.js 20+, npm, `ffmpeg`, `Xvfb` e um Chrome/Chromium. Se o P
 npm install
 CHROME_PATH=/usr/bin/google-chrome-stable npm start
 ```
+
+## Deploy GCP (VM)
+
+Mesmo fluxo do `video-call-server`: firewall + IP estático + Ubuntu 22.04 + Docker + systemd + Caddy (HTTPS).
+
+### Pré-requisitos
+
+1. `gcloud` autenticado na conta com acesso ao projeto (`GCP_ACCOUNT` no `.env`)
+2. Domínio `SERVICE_DOMAIN` livre (ex.: `browser-capture.ruxailab.com`)
+3. `.env` preenchido (veja `.env.example`)
+
+### Criar VM e instalar
+
+```bash
+chmod +x scripts/*.sh scripts/gcp/*.sh
+./scripts/configure.sh
+./scripts/gcp/create-vm.sh
+```
+
+O script:
+
+1. Cria regras de firewall (TCP 80/443/`PORT`, UDP `ICE_PORT_MIN–ICE_PORT_MAX`)
+2. Reserva IP estático e imprime o DNS a configurar
+3. Cria a VM com cloud-init (Docker)
+4. Faz upload do código e sobe o serviço via systemd
+
+**Antes do Caddy emitir certificado**, aponte o DNS:
+
+```text
+browser-capture.ruxailab.com -> <STATIC_IP>
+```
+
+### Redeploy (código/config)
+
+```bash
+./scripts/gcp/deploy.sh
+```
+
+### Manual (VM já existente)
+
+```bash
+./scripts/configure.sh
+# empacota e sobe via gcloud scp + install.sh
+./scripts/gcp/deploy.sh
+```
+
+### Frontend (RUXAILAB)
+
+```env
+VUE_APP_BROWSER_SIGNAL_CAPTURE_ENABLED=true
+VUE_APP_BROWSER_SIGNAL_CAPTURE_URL=https://browser-capture.ruxailab.com
+```
+
+### Comandos úteis na VM
+
+```bash
+sudo systemctl status browser-signal-capture
+sudo docker compose -f /opt/browser-signal-capture/docker-compose.gcp.yaml logs -f
+sudo systemctl restart browser-signal-capture
+curl -fsS https://browser-capture.ruxailab.com/health
+```
+
+### Portas (GCP)
+
+| Porta | Protocolo | Uso |
+|-------|-----------|-----|
+| 80 | TCP | ACME / Let's Encrypt |
+| 443 | TCP | HTTPS + WSS (Caddy) |
+| 4040 | TCP | App direta (debug) |
+| 50000–50100 | UDP | WebRTC ICE |
+
+Machine type sugerido: `e2-standard-2` (Chromium + ffmpeg). `e2-micro` é insuficiente.
 
 ## Limitações
 

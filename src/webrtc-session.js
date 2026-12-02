@@ -1,6 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { VIDEO_CODEC, VIEWPORT, INGEST_URL, MOUSE_LOG_PATH } from "./config.js";
+import {
+  VIDEO_CODEC,
+  VIEWPORT,
+  INGEST_URL,
+  MOUSE_LOG_PATH,
+  ICE_PORT_RANGE,
+  ICE_ADDITIONAL_HOST_ADDRESSES,
+} from "./config.js";
 import { safeSend } from "./utils.js";
 import { getDisplay } from "./display.js";
 import { createVirtualAudio } from "./audio.js";
@@ -206,6 +213,10 @@ export async function startWebrtcSession(ws, targetUrl, sessionOptions = {}) {
   const hasAudio = Boolean(state.audio);
   const pc = new RTCPeerConnection({
     iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+    icePortRange: ICE_PORT_RANGE,
+    ...(ICE_ADDITIONAL_HOST_ADDRESSES.length
+      ? { iceAdditionalHostAddresses: ICE_ADDITIONAL_HOST_ADDRESSES }
+      : {}),
     codecs: {
       video: buildVideoCodecs(werift),
       audio: hasAudio ? [werift.useOPUS({ payloadType: 111 })] : [],

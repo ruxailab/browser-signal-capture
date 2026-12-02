@@ -10,10 +10,12 @@ COPY package.json package-lock.json* ./
 RUN npm install --omit=dev
 
 COPY server.js ./
+COPY src ./src
 COPY public ./public
 
-ENV PORT=3000
+ENV PORT=4040
 ENV VIDEO_CODEC=h264
-EXPOSE 3000
+EXPOSE 4040
 
-CMD ["npm", "start"]
+# Env vars come from compose/cloud-init; do not require a baked .env file.
+CMD ["node", "server.js"]

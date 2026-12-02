@@ -1,0 +1,26 @@
+# Production compose for GCP VMs (Linux host networking).
+# WebRTC ICE binds host UDP ports in ICE_PORT_MIN..ICE_PORT_MAX.
+# Run after ./scripts/configure.sh so Caddyfile exists.
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy_data:/data
+      - ./caddy_config:/config
+
+  browser-signal-capture:
+    build: .
+    restart: unless-stopped
+    network_mode: host
+    env_file: .env
+    environment:
+      PORT: ${PORT:-4040}
+    volumes:
+      - ./logs:/app/logs
+    shm_size: "2gb"
+    depends_on:
+      - caddy

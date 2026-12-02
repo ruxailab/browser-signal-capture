@@ -1,0 +1,18 @@
+[Unit]
+Description=Browser Signal Capture (Docker Compose)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+LimitNOFILE=500000
+WorkingDirectory=/opt/browser-signal-capture
+ExecStartPre=/usr/bin/docker compose -f docker-compose.gcp.yaml down
+ExecStart=/usr/bin/docker compose -f docker-compose.gcp.yaml up -d --build --remove-orphans
+ExecStop=/usr/bin/docker compose -f docker-compose.gcp.yaml down
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

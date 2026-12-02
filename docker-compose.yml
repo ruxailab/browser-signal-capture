@@ -2,16 +2,21 @@ services:
   openbrowser-poc:
     build: .
     ports:
-      - "3000:3000"
+      - "${PORT:-4040}:${PORT:-4040}"
+    env_file: .env
     environment:
-      - PORT=3000
-      - VIDEO_CODEC=${VIDEO_CODEC:-h264}
-      - VIEWPORT_WIDTH=${VIEWPORT_WIDTH:-1280}
-      - VIEWPORT_HEIGHT=${VIEWPORT_HEIGHT:-720}
-      - STREAM_FPS=${STREAM_FPS:-20}
-      - VIDEO_GOP=${VIDEO_GOP:-30}
-      - VIDEO_BITRATE=${VIDEO_BITRATE:-2M}
-      - VIDEO_PRESET=${VIDEO_PRESET:-veryfast}
-      - VIDEO_TUNE=${VIDEO_TUNE:-zerolatency}
-    shm_size: "1gb"
+      PORT: ${PORT:-4040}
+      VIDEO_CODEC: ${VIDEO_CODEC:-h264}
+      VIEWPORT_WIDTH: ${VIEWPORT_WIDTH:-1280}
+      VIEWPORT_HEIGHT: ${VIEWPORT_HEIGHT:-720}
+      STREAM_FPS: ${STREAM_FPS:-30}
+      VIDEO_GOP: ${VIDEO_GOP:-15}
+      VIDEO_BITRATE: ${VIDEO_BITRATE:-3M}
+      VIDEO_PRESET: ${VIDEO_PRESET:-ultrafast}
+      VIDEO_TUNE: ${VIDEO_TUNE:-zerolatency}
+      ICE_PORT_MIN: ${ICE_PORT_MIN:-50000}
+      ICE_PORT_MAX: ${ICE_PORT_MAX:-50100}
+    volumes:
+      - ./logs:/app/logs
+    shm_size: "2gb"
     restart: unless-stopped
